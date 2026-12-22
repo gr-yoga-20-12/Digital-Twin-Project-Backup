@@ -1,0 +1,2 @@
+scenario,total_steps,duration_s,duration_min,total_distance_km,avg_speed_kmh,starting_soc_pct,final_soc_pct,soc_consumed_pct,energy_consumed_wh,regen_recovered_wh,net_energy_wh,regen_recovery_pct,avg_efficiency_wh_per_km,peak_rotor_temp_C,time_above_warn_80C_s,time_above_critical_100C_s,final_range_km,thermal_status
+Aggressive Rider Inputs V2.Csv,500,50.0,0.83,0.2667,19.2,80,78.34,1.66,12.883,5.479,7.404,42.53,48.303,75.97,0.0,0.0,69.88,NOMINAL

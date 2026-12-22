@@ -1,0 +1,22 @@
+Range LSTM — Evaluation Metrics
+==================================================
+
+Architecture   : LSTM(128) > LSTM(64) > Dense(32) > Output(2)
+Sequence length: 200 steps (20s at 10Hz)
+Stride         : 3
+Train seqs     : 293,085
+Training time  : 16242.4s
+Epochs run     : 10
+
+Outputs:
+  Output[0] = SoC [%]         (Choice A)
+  Output[1] = remaining_km    (Choice B)
+
+Label derivation:
+  remaining_km[t] = (SoC[t]/100 * 446 Wh) / scooter_eff_Whkm
+  scooter_eff = trip_total_energy * (90kg/1270kg) / trip_total_dist
+
+TEST SET RESULTS
+--------------------------------------------------
+  SoC [%]: RMSE=0.3249  MAE=0.2130  R2=0.9993
+  remaining_km: RMSE=0.3556  MAE=0.1829  R2=0.9989

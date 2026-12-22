@@ -1,0 +1,14 @@
+Dynamics LSTM — Evaluation Metrics
+==================================================
+
+Architecture   : LSTM(128) > LSTM(64) > Dense(32) > Output(3)
+Sequence length: 150 steps (15s at 10Hz)
+Stride         : 3
+Train seqs     : 293,999
+Training time  : 42467.2s
+Epochs run     : 50
+
+TEST SET RESULTS
+  Velocity [km/h]: RMSE=0.8800  MAE=0.7118  R2=0.9994
+  Longitudinal Acceleration [m/s^2]: RMSE=0.0926  MAE=0.0620  R2=0.9774
+  Motor Torque [Nm]: RMSE=1.6799  MAE=1.0995  R2=0.9976
