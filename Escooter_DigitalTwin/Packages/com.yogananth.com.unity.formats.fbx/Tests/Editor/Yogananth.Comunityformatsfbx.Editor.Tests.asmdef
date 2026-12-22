@@ -1,0 +1,14 @@
+{
+    "name": "Yogananth.Comunityformatsfbx.Editor.Tests",
+    "references": [
+        "Yogananth.Comunityformatsfbx.Editor",
+        "Yogananth.Comunityformatsfbx"
+    ],
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": []
+}

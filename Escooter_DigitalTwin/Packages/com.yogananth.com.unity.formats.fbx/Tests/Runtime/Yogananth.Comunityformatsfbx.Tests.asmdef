@@ -1,0 +1,11 @@
+{
+    "name": "Yogananth.Comunityformatsfbx.Tests",
+    "references": [
+        "Yogananth.Comunityformatsfbx"
+    ],
+    "optionalUnityReferences": [
+        "TestAssemblies"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": []
+}

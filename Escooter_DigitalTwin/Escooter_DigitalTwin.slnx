@@ -1,0 +1,7 @@
+﻿<Solution>
+  <Project Path="Assembly-CSharp.csproj" />
+  <Project Path="Yogananth.Comunityformatsfbx.csproj" />
+  <Project Path="Yogananth.Comunityformatsfbx.Editor.csproj" />
+  <Project Path="Yogananth.Comunityformatsfbx.Editor.Tests.csproj" />
+  <Project Path="Yogananth.Comunityformatsfbx.Tests.csproj" />
+</Solution>

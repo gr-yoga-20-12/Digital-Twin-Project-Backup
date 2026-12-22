@@ -1,0 +1,10 @@
+{
+    "name": "Yogananth.Comunityformatsfbx.Editor",
+    "references": [
+      "Yogananth.Comunityformatsfbx"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": []
+}
