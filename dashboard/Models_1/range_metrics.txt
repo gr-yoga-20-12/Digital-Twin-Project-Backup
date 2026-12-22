@@ -1,0 +1,21 @@
+Range Management Model - Evaluation Metrics
+==================================================
+
+VALIDATION SET
+  SoC [%]: RMSE=5.127614, MAE=3.620587, R2=0.7770
+  delta_soc: RMSE=0.064781, MAE=0.010224, R2=-61.3410
+  energy_norm_Whkg: RMSE=0.000021, MAE=0.000010, R2=0.9971
+
+TEST SET
+  SoC [%]: RMSE=0.965819, MAE=0.715706, R2=0.9936
+  delta_soc: RMSE=0.007570, MAE=0.002560, R2=-0.0186
+  energy_norm_Whkg: RMSE=0.000020, MAE=0.000010, R2=0.9956
+
+Training time : 70.9 seconds
+Training rows : 890,197
+Training trips: 55
+
+Scooter conversion:
+  Scooter mass    : 90.0 kg
+  Battery capacity: 446.0 Wh
+  energy_norm x 90.0 = scooter Wh per step

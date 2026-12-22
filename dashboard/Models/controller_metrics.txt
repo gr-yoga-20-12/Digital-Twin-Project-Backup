@@ -1,0 +1,14 @@
+Motor Controller Model — Evaluation Metrics
+==================================================
+
+VALIDATION SET
+  u_d: RMSE=2.5604, MAE=1.5640, R²=0.9984
+  u_q: RMSE=3.2908, MAE=2.0515, R²=0.9950
+
+TEST SET
+  u_d: RMSE=2.6586, MAE=1.6896, R²=0.9981
+  u_q: RMSE=3.5902, MAE=2.2578, R²=0.9940
+
+Training time: 26.4 seconds
+Training rows: 913,869
+Features used: ['throttle_proxy', 'i_d_prev', 'i_q_prev', 'motor_speed_prev', 'pm_prev', 'stator_winding_prev', 'ambient', 'duty_cycle_prev']

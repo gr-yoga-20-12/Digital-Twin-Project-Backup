@@ -1,0 +1,15 @@
+Motor Performance Model - Evaluation Metrics
+==================================================
+
+Architecture: LSTM(128) -> LSTM(64) -> Dense(32) -> Output(6)
+Sequence length: 50 timesteps (25.0 seconds)
+Training time: 31399.1 seconds
+Epochs run: 50
+
+TEST SET RESULTS
+  i_d: RMSE=3.8206, MAE=2.4428, R2=0.996 A
+  i_q: RMSE=4.698, MAE=3.1733, R2=0.9969 A
+  torque: RMSE=3.735, MAE=2.366, R2=0.9972 Nm
+  motor_speed: RMSE=115.0488, MAE=97.5391, R2=0.9963 RPM
+  pm: RMSE=1.019, MAE=0.7966, R2=0.9932 C
+  stator_winding: RMSE=1.7177, MAE=1.3158, R2=0.9935 C

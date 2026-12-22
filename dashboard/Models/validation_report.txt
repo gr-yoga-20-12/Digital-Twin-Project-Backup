@@ -1,0 +1,45 @@
+DIGITAL TWIN — CLOSED-LOOP VALIDATION REPORT
+=================================================================
+Validation steps : 500
+Motor session    : profile_id=74
+Vehicle trip     : TripB30
+
+MODEL 1 — MOTOR CONTROLLER (XGBoost)
+----------------------------------------
+  u_d: RMSE=3.5068V  MAE=2.3152V  MaxErr=26.5227V  [PASS]
+  u_q: RMSE=2.8307V  MAE=1.7075V  MaxErr=20.1344V  [PASS]
+
+MODEL 2 — MOTOR PERFORMANCE (LSTM)
+----------------------------------------
+  i_d: RMSE=4.3881A  MAE=2.8792A  Drift=1.9108  [PASS]
+  i_q: RMSE=4.5662A  MAE=3.7386A  Drift=3.6871  [PASS]
+  torque: RMSE=5.0777Nm  MAE=3.5932Nm  Drift=3.2800  [PASS]
+  motor_speed: RMSE=106.4433RPM  MAE=80.1168RPM  Drift=3.4713  [PASS]
+  pm: RMSE=0.6365C  MAE=0.4713C  Drift=0.0634  [PASS]
+  stator_winding: RMSE=1.8171C  MAE=1.6570C  Drift=1.4276  [PASS]
+
+MODEL 3 — VEHICLE DYNAMICS (XGBoost)
+----------------------------------------
+  Velocity [km/h]: RMSE=0.0963km/h  MAE=0.0536  [PASS]
+  Longitudinal Acceleration [m/s: RMSE=0.0747m/s2  MAE=0.0434  [PASS]
+  Motor Torque [Nm]: RMSE=1.9974Nm  MAE=0.9305  [PASS]
+
+MODEL 4 — RANGE MANAGEMENT (XGBoost)
+----------------------------------------
+  SoC [%]: RMSE=0.418909  MAE=0.394992  [PASS]
+  delta_soc: RMSE=0.005447  MAE=0.001529  [PASS]
+  energy_norm_Whkg: RMSE=0.000013  MAE=0.000011  [PASS]
+
+DRIFT TEST SUMMARY
+----------------------------------------
+All models checked for error accumulation over 500 steps.
+Stable = RMSE does not grow by more than 50% from Window 1 to Window 5.
+
+PLOTS SAVED
+----------------------------------------
+  Plots/validation/val_controller.png
+  Plots/validation/val_motor.png
+  Plots/validation/val_dynamics.png
+  Plots/validation/val_range.png
+  Plots/validation/val_drift_test.png
+  Plots/validation/val_summary_dashboard.png
