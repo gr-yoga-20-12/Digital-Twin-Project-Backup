@@ -1,0 +1,190 @@
+% ══════════════════════════════════════════════════════════════
+% SECTION 6 — TRAINING & VALIDATION RESULTS
+% ══════════════════════════════════════════════════════════════
+
+\section{Training \& Validation Results}
+
+\subsection{Model 1 --- Motor Controller Results}
+
+\begin{table}[H]
+\centering
+\caption{Motor Controller test-set performance.}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Target} & \textbf{$R^2$} & \textbf{RMSE} \\
+\midrule
+$u_d$ (d-axis voltage) & 0.9981 & \SI{2.659}{\volt} \\
+$u_q$ (q-axis voltage) & 0.9940 & \SI{3.590}{\volt} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{controller_model_diagnostics.png}
+\caption{Motor Controller --- Predictions vs actual (left) and residual analysis (right) for $u_d$ and $u_q$. Residuals are zero-centred with no systematic bias.}
+\label{fig:ctrl_diag}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{controller_feature_importance.png}
+\caption{Controller feature importance. \texttt{throttle\_proxy} dominates $u_d$ ($\sim$0.45), while \texttt{motor\_speed\_prev} and \texttt{duty\_cycle\_prev} dominate $u_q$, confirming the controller operates as a near-pure electrical mapping.}
+\label{fig:ctrl_feat}
+\end{figure}
+
+% ── Motor Performance ──
+\subsection{Model 2 --- Motor Performance Results}
+
+\begin{table}[H]
+\centering
+\caption{Motor Performance LSTM test-set performance (all 6 outputs).}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Target} & \textbf{$R^2$} & \textbf{RMSE} \\
+\midrule
+$i_d$ (d-axis current) & 0.9960 & \SI{3.821}{\ampere} \\
+$i_q$ (q-axis current) & 0.9969 & \SI{4.698}{\ampere} \\
+Torque & 0.9972 & \SI{3.735}{\newton\metre} \\
+Motor speed & 0.9963 & \SI{115.049}{RPM} \\
+$T_{\text{pm}}$ (rotor temp) & 0.9932 & \SI{1.019}{\degreeCelsius} \\
+$T_{\text{sw}}$ (stator temp) & 0.9935 & \SI{1.718}{\degreeCelsius} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{motor_predictions_vs_actual.png}
+\caption{Motor Performance --- Predicted vs actual scatter plots for all 6 outputs. Points cluster tightly along the perfect-fit diagonal ($R^2 > 0.993$ for all targets).}
+\label{fig:motor_scatter}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{motor_timeseries_prediction.png}
+\caption{Motor Performance --- Time-series tracking on test sample. Electrical outputs ($i_d$, $i_q$, torque, speed) track near-perfectly. Thermal outputs show minor phase lag on rapid transients but capture long-term trends accurately.}
+\label{fig:motor_ts}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{motor_training_history.png}
+\caption{Motor LSTM training history (50 epochs). Validation loss plateaus from $\sim$epoch~25. Train-val gap narrows from $\sim$10$\times$ to $\sim$3$\times$, indicating good regularisation.}
+\label{fig:motor_train}
+\end{figure}
+
+% ── Vehicle Dynamics ──
+\subsection{Model 3 --- Vehicle Dynamics Results}
+
+\begin{table}[H]
+\centering
+\caption{Dynamics LSTM test-set performance.}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Target} & \textbf{$R^2$} & \textbf{RMSE} \\
+\midrule
+Velocity & 0.9994 & \SI{0.880}{\kilo\metre\per\hour} \\
+Longitudinal Acceleration & 0.9774 & \SI{0.093}{\metre\per\second\squared} \\
+Motor Torque & 0.9976 & \SI{1.680}{\newton\metre} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{dynamics_lstm_predictions.png}
+\caption{Dynamics LSTM --- Predicted vs actual (test set) for velocity, acceleration, and motor torque.}
+\label{fig:dyn_scatter}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{dynamics_lstm_timeseries.png}
+\caption{Dynamics LSTM --- Time-series tracking (first 600 test steps). Velocity follows actual profiles near-perfectly including acceleration ramps and stops.}
+\label{fig:dyn_ts}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{dynamics_lstm_training.png}
+\caption{Dynamics LSTM training history (50 epochs). Smooth convergence with stable train-val gap.}
+\label{fig:dyn_train}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{dynamics_feature_importance.png}
+\caption{Dynamics model feature importance (XGBoost baseline). Previous velocity and acceleration are the dominant predictors, consistent with Newtonian physics: $v(t) \approx v(t{-}1) + a(t{-}1)\Delta t$.}
+\label{fig:dyn_feat}
+\end{figure}
+
+% ── Range Management ──
+\subsection{Model 4 --- Range Management Results}
+
+\begin{table}[H]
+\centering
+\caption{Range LSTM test-set performance.}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Target} & \textbf{$R^2$} & \textbf{RMSE} \\
+\midrule
+SoC [\%] & 0.9993 & \SI{0.325}{\percent} \\
+Remaining range & 0.9989 & \SI{0.356}{\kilo\metre} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{range_lstm_predictions.png}
+\caption{Range LSTM --- Predicted vs actual for SoC and remaining~km. Both show $R^2 > 0.998$.}
+\label{fig:range_scatter}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{range_lstm_timeseries.png}
+\caption{Range LSTM --- Time-series tracking (first 600 test steps). The model captures both SoC plateau regions and steep drain regions accurately.}
+\label{fig:range_ts}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{range_lstm_monotonicity.png}
+\caption{SoC monotonicity enforcement analysis. Raw LSTM predictions (orange dashed) show occasional upward spikes; after the $\min(\hat{\text{SoC}}, \text{SoC}_{t-1})$ constraint (Eq.~\ref{eq:soc_mono}), the curve is strictly non-increasing during discharge.}
+\label{fig:range_mono}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{range_lstm_training.png}
+\caption{Range LSTM training history (10 epochs). Rapid convergence due to the lower-frequency SoC dynamics.}
+\label{fig:range_train}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{range_feature_importance.png}
+\caption{Range Management feature importance per target (XGBoost baseline). For SoC, \texttt{trip\_type} and \texttt{SoC\_pct\_prev} dominate. For $E_{\text{norm}}$, the autoregressive term \texttt{energy\_norm\_Whkg\_prev} is most important, followed by throttle and motor torque.}
+\label{fig:range_feat}
+\end{figure}
+
+% ── LSTM vs XGBoost Comparison ──
+\subsection{LSTM vs XGBoost Baseline Comparison}
+
+\begin{table}[H]
+\centering
+\caption{LSTM improvements over XGBoost baselines.}
+\label{tab:lstm_vs_xgb}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+\textbf{Model} & \textbf{Target} & \textbf{XGBoost $R^2$} & \textbf{LSTM $R^2$} & \textbf{Note} \\
+\midrule
+Dynamics & Velocity & 0.9989 & 0.9994 & Captures momentum trends \\
+Dynamics & Acceleration & 0.9629 & 0.9774 & +1.5\,pp from temporal context \\
+Range & SoC [\%] & 0.9936 & 0.9993 & +0.6\,pp; eliminates oscillation \\
+Range & $E_{\text{norm}}$ & 0.9956 & --- & Replaced by \texttt{remaining\_km} \\
+\bottomrule
+\end{tabular}
+\end{table}

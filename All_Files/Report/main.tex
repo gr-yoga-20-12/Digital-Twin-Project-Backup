@@ -1,0 +1,656 @@
+\documentclass[12pt,a4paper]{article}
+
+% --- Packages ---
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{tikz}
+\usepackage{siunitx}
+\usepackage{multirow}
+\usepackage{longtable}
+\usepackage{pdflscape}
+
+\graphicspath{{figures/}}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    citecolor=green!50!black,
+    urlcolor=blue!60!black
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small E-Scooter Digital Twin}
+\fancyhead[R]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% --- Title ---
+\title{
+    \vspace{-1cm}
+    \textbf{Physics-Informed Digital Twin for Electric Scooter}\\[0.3cm]
+    \large Multi-Model Closed-Loop Architecture with Transfer Learning\\
+    from BMW~i3 to DualEMobility E-Scooter
+}
+\author{Yogananth}
+\date{\today}
+
+
+\begin{document}
+
+\maketitle
+\thispagestyle{empty}
+
+\begin{abstract}
+This report presents a physics-informed Digital Twin for the DualEMobility electric scooter, built using four interconnected machine-learning models (XGBoost and LSTM) operating in a closed-loop feedback architecture at \SI{0.1}{\second} resolution. The system models the complete energy flow from rider throttle input to remaining-range estimation. Models are trained on BMW~i3 real driving cycle data (1.8M samples) and Paderborn PMSM motor test bench data (1.33M samples), then transferred to the e-scooter domain via physics-based mass normalisation. All primary outputs achieve $R^2 > 0.99$ on held-out test data, and the closed-loop system passes all validation criteria without systematic drift accumulation.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+% ---
+% SECTION 1 --- INTRODUCTION & SYSTEM OVERVIEW
+% ---
+
+\section{Introduction}
+
+This report documents a physics-informed Digital Twin for the DualEMobility electric scooter. The system models the complete energy flow---from rider throttle input to remaining-range estimate---using four interconnected machine-learning models operating in a closed-loop feedback architecture at \SI{0.1}{\second} resolution.
+
+The models are trained on two real-world datasets (BMW~i3 driving cycles and Paderborn PMSM motor test bench) and transferred to the e-scooter domain through physics-based scaling, not learned domain adaptation. This approach enables high-fidelity simulation without requiring extensive scooter-specific data collection.
+
+\subsection{System Architecture}
+
+The Digital Twin consists of four cascaded models, where each model's output feeds forward into the next \emph{and} feeds back as previous-state input at the next timestep:
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    block/.style={rectangle, draw=blue!70!black, fill=blue!5, thick, minimum width=7cm, minimum height=1.4cm, text width=6.5cm, align=center, font=\small},
+    arrow/.style={->, thick, >=stealth, blue!70!black},
+    label/.style={font=\scriptsize\sffamily, text=gray!70!black}
+]
+\node[block] (ctrl) at (0,0) {\textbf{Model 1: Motor Controller} (XGBoost)\\Throttle $\rightarrow$ $u_d,\; u_q$ (phase voltages)};
+\node[block] (motor) at (0,-2.2) {\textbf{Model 2: Motor Performance} (LSTM, seq=50)\\$u_d, u_q \rightarrow i_d, i_q$, torque, RPM, temperatures};
+\node[block] (dyn) at (0,-4.4) {\textbf{Model 3: Vehicle Dynamics} (LSTM, seq=150)\\Throttle + state $\rightarrow$ velocity, acceleration, torque};
+\node[block] (range) at (0,-6.6) {\textbf{Model 4: Range Management} (LSTM, seq=200)\\Driving state $\rightarrow$ SoC (\%), remaining range (km)};
+
+\draw[arrow] (ctrl) -- (motor);
+\draw[arrow] (motor) -- (dyn);
+\draw[arrow] (dyn) -- (range);
+
+% Feedback arrow
+\draw[arrow, red!60!black, dashed] (range.east) -- ++(1.8,0) |- node[label, pos=0.25, right]{Feedback (state at $t{-}1$)} (ctrl.east);
+\end{tikzpicture}
+\caption{Four-model closed-loop Digital Twin architecture. Solid arrows indicate forward data flow; the dashed arrow represents the autoregressive feedback path.}
+\label{fig:architecture}
+\end{figure}
+
+% ---
+% SECTION 2 --- DATASETS
+% ---
+
+\section{Datasets}
+
+\begin{table}[H]
+\centering
+\caption{Training data sources.}
+\label{tab:datasets}
+\begin{tabular}{@{}lllll@{}}
+\toprule
+\textbf{Dataset} & \textbf{Rows} & \textbf{Sampling} & \textbf{Sessions} & \textbf{Purpose} \\
+\midrule
+BMW~i3 Real Driving & $\sim$1.8\,M & \SI{10}{\hertz} & 70 trips (A+B) & Dynamics \& Range \\
+Paderborn PMSM & $\sim$1.33\,M & \SI{2}{\hertz} & 69 profiles & Controller \& Motor \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ---
+% SECTION 3 --- PHYSICS AND DATA PIPELINE
+% ---
+
+\section{Physics \& Data Pipeline}
+
+\subsection{BMW~i3 Feature Engineering}
+
+Raw CAN-bus signals are transformed into physics-derived features via \texttt{preprocess\_bmw\_i3.py}.
+
+\paragraph{Velocity conversion (SI):}
+\begin{equation}
+v_{\text{m/s}} = \frac{v_{\text{km/h}}}{3.6}
+\label{eq:vel_si}
+\end{equation}
+
+\paragraph{Distance per timestep:}
+\begin{equation}
+d_{\text{step}} = v_{\text{m/s}} \times \Delta t, \qquad \Delta t = \SI{0.1}{\second}
+\label{eq:dist_step}
+\end{equation}
+
+\paragraph{Road gradient (slope):}
+\begin{equation}
+s = \frac{\Delta \text{Elevation}}{d_{\text{step}}}, \qquad s \in [-0.30,\; +0.30]
+\label{eq:slope}
+\end{equation}
+
+\paragraph{Instantaneous power:}
+\begin{equation}
+P = -V_{\text{batt}} \times I_{\text{batt}} \quad [\si{\watt}]
+\label{eq:power}
+\end{equation}
+The sign convention ensures $P > 0$ during discharge.
+
+\paragraph{Energy per timestep:}
+\begin{equation}
+E_{\text{step}} = \frac{P \times \Delta t}{3600} \quad [\si{\watt\hour}]
+\label{eq:energy_step}
+\end{equation}
+
+\paragraph{Mass-normalised energy (key transfer variable):}
+\begin{equation}
+\boxed{E_{\text{norm}} = \frac{E_{\text{step}}}{m_{\text{vehicle}}} \quad \left[\si{\watt\hour\per\kilogram}\right]}
+\label{eq:energy_norm}
+\end{equation}
+
+This is the critical quantity enabling cross-platform transfer. Since the fundamental physics of converting electrical energy to kinetic energy follows:
+\begin{equation}
+E_{\text{kinetic}} = \frac{1}{2}mv^2 \implies \frac{E}{m} = \frac{1}{2}v^2
+\end{equation}
+the per-kilogram energy rate is vehicle-size-independent.
+
+\paragraph{SoC rate of change:}
+\begin{equation}
+\Delta\text{SoC}(t) = \text{SoC}(t) - \text{SoC}(t-1), \qquad \text{computed within each trip}
+\end{equation}
+
+\paragraph{Jerk (ride comfort):}
+\begin{equation}
+j = \frac{\Delta a}{\Delta t}, \qquad j \in [-20,\; +20] \;\si{\metre\per\second\cubed}
+\end{equation}
+
+\textbf{Data splitting}: By trip~ID (80/10/10\%), not by row, to prevent temporal leakage.
+
+\subsection{Paderborn PMSM Feature Engineering}
+
+Motor test bench data is enriched with controller-relevant physics via \texttt{preprocess\_paderborn.py}.
+
+\paragraph{Throttle proxy (from FOC theory):}
+\begin{equation}
+\theta_{\text{proxy}} = \frac{i_q}{\max|i_q|} \times 100 \quad [\%]
+\label{eq:throttle_proxy}
+\end{equation}
+In Field-Oriented Control, the q-axis current $i_q$ is proportional to the torque command.
+
+\paragraph{Duty cycle:}
+\begin{equation}
+\delta = \frac{\sqrt{u_d^2 + u_q^2}}{V_{\text{bus}}}
+\label{eq:duty_cycle}
+\end{equation}
+
+\paragraph{Angular velocity:}
+\begin{equation}
+\omega = \frac{\text{RPM} \times 2\pi}{60} \quad [\si{\radian\per\second}]
+\label{eq:omega}
+\end{equation}
+
+\paragraph{Load torque (Newton's second law on motor shaft):}
+\begin{equation}
+\boxed{T_{\text{load}} = T_{\text{em}} - J\frac{d\omega}{dt} - B\omega}
+\label{eq:load_torque}
+\end{equation}
+where $J = \SI{0.0011}{\kilogram\metre\squared}$ (rotor inertia) and $B = \SI{0.0015}{\newton\metre\second\per\radian}$ (friction coefficient).
+
+\paragraph{Electrical power (d-q frame):}
+\begin{equation}
+P_{\text{elec}} = u_d \cdot i_d + u_q \cdot i_q \quad [\si{\watt}]
+\label{eq:power_elec}
+\end{equation}
+
+\paragraph{Electromechanical efficiency:}
+\begin{equation}
+\eta = \frac{T \cdot \omega}{P_{\text{elec}}}
+\label{eq:efficiency}
+\end{equation}
+
+\textbf{Physical constants}: $V_{\text{bus}} = \SI{48}{\volt}$. \textbf{Data splitting}: By \texttt{profile\_id} session (70/15/15\%).
+
+\newpage
+% ---
+% SECTION 4 --- MODEL ARCHITECTURE
+% ---
+
+\section{Model Architecture}
+
+\subsection{Model 1 --- Motor Controller (XGBoost)}
+
+A stateless mapping from throttle command and motor feedback to phase voltages.
+
+\begin{table}[H]
+\centering
+\caption{Motor Controller model specification.}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Architecture & XGBoost \texttt{MultiOutputRegressor} (500 trees, depth 6) \\
+\midrule
+\textbf{Inputs} (8) & \texttt{throttle\_proxy}, $i_{d}^{t-1}$, $i_{q}^{t-1}$, $\omega^{t-1}$, $T_{\text{pm}}^{t-1}$, $T_{\text{sw}}^{t-1}$, $T_{\text{amb}}$, $\delta^{t-1}$ \\
+\textbf{Outputs} (2) & $u_d$, $u_q$ (d/q-axis phase voltages) \\
+Data & Paderborn PMSM ($\sim$900\,K samples) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Model 2 --- Motor Performance (LSTM)}
+
+Captures temporal motor dynamics---current, torque, speed, and thermal state.
+
+\begin{table}[H]
+\centering
+\caption{Motor Performance model specification.}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Architecture & LSTM(128) $\to$ Dropout $\to$ LSTM(64) $\to$ Dropout $\to$ BatchNorm $\to$ Dense(32) $\to$ Dense(6) \\
+\midrule
+Sequence & 50 timesteps = \SI{25}{\second} @ \SI{2}{\hertz} \\
+\textbf{Inputs} (12/step) & $u_d$, $u_q$, $i_{d}^{t-1}$, $i_{q}^{t-1}$, $\omega^{t-1}$, $\omega_{\text{rad}}$, $T_{\text{pm}}^{t-1}$, $T_{\text{sw}}^{t-1}$, $T_{\text{st}}^{t-1}$, $T_{\text{sy}}^{t-1}$, $T_{\text{amb}}$, $T_{\text{load}}$ \\
+\textbf{Outputs} (6) & $i_d$, $i_q$, torque, motor speed, $T_{\text{pm}}$ (rotor), $T_{\text{sw}}$ (stator) \\
+Data & Paderborn PMSM \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+LSTM is used because motor dynamics are autoregressive---temperature at time $t$ depends on the full thermal history, not just $t{-}1$.
+
+\subsection{Model 3 --- Vehicle Dynamics (LSTM)}
+
+Predicts vehicle speed, acceleration, and torque from \SI{15}{\second} of driving history.
+
+\begin{table}[H]
+\centering
+\caption{Vehicle Dynamics model specification.}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Architecture & LSTM(128) $\to$ Dropout $\to$ LSTM(64) $\to$ Dropout $\to$ Dense(32) $\to$ Dense(3) \\
+\midrule
+Sequence & 150 timesteps = \SI{15}{\second} @ \SI{10}{\hertz}, stride=3 \\
+\textbf{Inputs} (6/step) & Throttle [\%], Velocity [km/h], Acceleration [\si{\metre\per\second\squared}], Motor Torque [Nm], slope, Regen Braking \\
+\textbf{Outputs} (3) & Velocity [km/h], Acceleration [\si{\metre\per\second\squared}], Motor Torque [Nm] \\
+Data & BMW~i3 Real Driving Cycles \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Model 4 --- Range Management (LSTM)}
+
+Predicts battery SoC and remaining range from \SI{20}{\second} of drain history.
+
+\begin{table}[H]
+\centering
+\caption{Range Management model specification.}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Architecture & LSTM(128) $\to$ Dropout $\to$ LSTM(64) $\to$ Dropout $\to$ Dense(32) $\to$ Dense(2) \\
+\midrule
+Sequence & 200 timesteps = \SI{20}{\second} @ \SI{10}{\hertz}, stride=3 \\
+\textbf{Inputs} (6/step) & SoC [\%], $E_{\text{norm}}$ [Wh/kg], Velocity [km/h], Throttle [\%], slope, $T_{\text{batt}}$ [\si{\degreeCelsius}] \\
+\textbf{Outputs} (2) & SoC [\%], Remaining range [km] \\
+Data & BMW~i3 Real Driving Cycles \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{SoC Monotonicity Constraint} (post-prediction enforcement):
+\begin{equation}
+\text{SoC}(t) = \begin{cases}
+\min\!\big(\hat{\text{SoC}}(t),\; \text{SoC}(t{-}1)\big) & \text{if no regenerative braking} \\
+\min\!\big(\hat{\text{SoC}}(t),\; \text{SoC}(t{-}1) + 0.5\big) & \text{if regenerative braking active}
+\end{cases}
+\label{eq:soc_mono}
+\end{equation}
+
+\paragraph{Remaining Range Ground Truth Derivation} (per trip):
+\begin{align}
+E_{\text{trip}} &= \sum_{t} |E_{\text{norm}}(t)| \times m_{\text{BMW}} \times \Delta t \quad [\si{\watt\hour}] \label{eq:trip_energy}\\
+d_{\text{trip}} &= \sum_{t} \frac{v(t)}{3.6} \times \frac{\Delta t}{1000} \quad [\si{\kilo\metre}] \label{eq:trip_dist}\\
+\eta_{\text{trip}} &= \frac{E_{\text{trip}}}{d_{\text{trip}}} \quad [\si{\watt\hour\per\kilo\metre}] \label{eq:trip_eff}\\
+\eta_{\text{scooter}} &= \eta_{\text{trip}} \times \frac{m_{\text{scooter}}}{m_{\text{BMW}}} \label{eq:scooter_eff}\\
+\text{remaining\_km}(t) &= \frac{\text{SoC}(t)/100 \times \SI{446}{\watt\hour}}{\eta_{\text{scooter}}} \label{eq:remaining_km}
+\end{align}
+
+Trip-level efficiency is used (not rolling) because rolling efficiency is noisy at trip start due to the small distance denominator.
+
+% ---
+% SECTION 5 --- TRANSFER LEARNING
+% ---
+
+\section{Transfer Learning: BMW~i3 $\to$ E-Scooter}
+
+The models are trained on BMW~i3 data but deployed for a DualEMobility e-scooter. Transfer is physics-based:
+
+\begin{table}[H]
+\centering
+\caption{Physics-based transfer scaling parameters.}
+\label{tab:transfer}
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Parameter} & \textbf{BMW~i3} & \textbf{E-Scooter} & \textbf{Scaling Method} \\
+\midrule
+Mass & \SI{1270}{\kilogram} & \SI{90}{\kilogram} & $E_{\text{norm}}$ [Wh/kg] removes size dependency \\
+Max Speed & \SI{150}{\kilo\metre\per\hour} & \SI{25}{\kilo\metre\per\hour} & Linear velocity scaling (Eq.~\ref{eq:vel_scale}) \\
+Battery & --- & \SI{446}{\watt\hour} & $E_{\text{scooter}} = E_{\text{norm}} \times \SI{90}{\kilogram}$ \\
+Torque & BMW scale & Scooter scale & $\tau_{\text{scooter}} = \tau_{\text{BMW}} \times (90/1270)$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Velocity scaling:}
+\begin{equation}
+v_{\text{scooter}} = v_{\text{BMW}} \times \underbrace{\frac{v_{\max,\text{scooter}}}{v_{\max,\text{BMW}}}}_{\text{VELOCITY\_SCALE}} = v_{\text{BMW}} \times \frac{25}{150} \approx 0.1667 \times v_{\text{BMW}}
+\label{eq:vel_scale}
+\end{equation}
+
+\newpage
+% ---
+% SECTION 6 --- TRAINING & VALIDATION RESULTS
+% ---
+
+\section{Training \& Validation Results}
+
+\subsection{Model 1 --- Motor Controller Results}
+
+\begin{table}[H]
+\centering
+\caption{Motor Controller test-set performance.}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Target} & \textbf{$R^2$} & \textbf{RMSE} \\
+\midrule
+$u_d$ (d-axis voltage) & 0.9981 & \SI{2.659}{\volt} \\
+$u_q$ (q-axis voltage) & 0.9940 & \SI{3.590}{\volt} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{controller_model_diagnostics.png}
+\caption{Motor Controller --- Predictions vs actual (left) and residual analysis (right) for $u_d$ and $u_q$. Residuals are zero-centred with no systematic bias.}
+\label{fig:ctrl_diag}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{controller_feature_importance.png}
+\caption{Controller feature importance. \texttt{throttle\_proxy} dominates $u_d$ ($\sim$0.45), while \texttt{motor\_speed\_prev} and \texttt{duty\_cycle\_prev} dominate $u_q$, confirming the controller operates as a near-pure electrical mapping.}
+\label{fig:ctrl_feat}
+\end{figure}
+
+% --- Motor Performance ---
+\subsection{Model 2 --- Motor Performance Results}
+
+\begin{table}[H]
+\centering
+\caption{Motor Performance LSTM test-set performance (all 6 outputs).}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Target} & \textbf{$R^2$} & \textbf{RMSE} \\
+\midrule
+$i_d$ (d-axis current) & 0.9960 & \SI{3.821}{\ampere} \\
+$i_q$ (q-axis current) & 0.9969 & \SI{4.698}{\ampere} \\
+Torque & 0.9972 & \SI{3.735}{\newton\metre} \\
+Motor speed & 0.9963 & \SI{115.049}{RPM} \\
+$T_{\text{pm}}$ (rotor temp) & 0.9932 & \SI{1.019}{\degreeCelsius} \\
+$T_{\text{sw}}$ (stator temp) & 0.9935 & \SI{1.718}{\degreeCelsius} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{motor_predictions_vs_actual.png}
+\caption{Motor Performance --- Predicted vs actual scatter plots for all 6 outputs. Points cluster tightly along the perfect-fit diagonal ($R^2 > 0.993$ for all targets).}
+\label{fig:motor_scatter}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{motor_timeseries_prediction.png}
+\caption{Motor Performance --- Time-series tracking on test sample. Electrical outputs ($i_d$, $i_q$, torque, speed) track near-perfectly. Thermal outputs show minor phase lag on rapid transients but capture long-term trends accurately.}
+\label{fig:motor_ts}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{motor_training_history.png}
+\caption{Motor LSTM training history (50 epochs). Validation loss plateaus from $\sim$epoch~25. Train-val gap narrows from $\sim$10$\times$ to $\sim$3$\times$, indicating good regularisation.}
+\label{fig:motor_train}
+\end{figure}
+
+% --- Vehicle Dynamics ---
+\subsection{Model 3 --- Vehicle Dynamics Results}
+
+\begin{table}[H]
+\centering
+\caption{Dynamics LSTM test-set performance.}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Target} & \textbf{$R^2$} & \textbf{RMSE} \\
+\midrule
+Velocity & 0.9994 & \SI{0.880}{\kilo\metre\per\hour} \\
+Longitudinal Acceleration & 0.9774 & \SI{0.093}{\metre\per\second\squared} \\
+Motor Torque & 0.9976 & \SI{1.680}{\newton\metre} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{dynamics_lstm_predictions.png}
+\caption{Dynamics LSTM --- Predicted vs actual (test set) for velocity, acceleration, and motor torque.}
+\label{fig:dyn_scatter}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{dynamics_lstm_timeseries.png}
+\caption{Dynamics LSTM --- Time-series tracking (first 600 test steps). Velocity follows actual profiles near-perfectly including acceleration ramps and stops.}
+\label{fig:dyn_ts}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{dynamics_lstm_training.png}
+\caption{Dynamics LSTM training history (50 epochs). Smooth convergence with stable train-val gap.}
+\label{fig:dyn_train}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{dynamics_feature_importance.png}
+\caption{Dynamics model feature importance (XGBoost baseline). Previous velocity and acceleration are the dominant predictors, consistent with Newtonian physics: $v(t) \approx v(t{-}1) + a(t{-}1)\Delta t$.}
+\label{fig:dyn_feat}
+\end{figure}
+
+% --- Range Management ---
+\subsection{Model 4 --- Range Management Results}
+
+\begin{table}[H]
+\centering
+\caption{Range LSTM test-set performance.}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Target} & \textbf{$R^2$} & \textbf{RMSE} \\
+\midrule
+SoC [\%] & 0.9993 & \SI{0.325}{\percent} \\
+Remaining range & 0.9989 & \SI{0.356}{\kilo\metre} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{range_lstm_predictions.png}
+\caption{Range LSTM --- Predicted vs actual for SoC and remaining~km. Both show $R^2 > 0.998$.}
+\label{fig:range_scatter}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{range_lstm_timeseries.png}
+\caption{Range LSTM --- Time-series tracking (first 600 test steps). The model captures both SoC plateau regions and steep drain regions accurately.}
+\label{fig:range_ts}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{range_lstm_monotonicity.png}
+\caption{SoC monotonicity enforcement analysis. Raw LSTM predictions (orange dashed) show occasional upward spikes; after the $\min(\hat{\text{SoC}}, \text{SoC}_{t-1})$ constraint (Eq.~\ref{eq:soc_mono}), the curve is strictly non-increasing during discharge.}
+\label{fig:range_mono}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{range_lstm_training.png}
+\caption{Range LSTM training history (10 epochs). Rapid convergence due to the lower-frequency SoC dynamics.}
+\label{fig:range_train}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{range_feature_importance.png}
+\caption{Range Management feature importance per target (XGBoost baseline). For SoC, \texttt{trip\_type} and \texttt{SoC\_pct\_prev} dominate. For $E_{\text{norm}}$, the autoregressive term \texttt{energy\_norm\_Whkg\_prev} is most important, followed by throttle and motor torque.}
+\label{fig:range_feat}
+\end{figure}
+
+% --- LSTM vs XGBoost Comparison ---
+\subsection{LSTM vs XGBoost Baseline Comparison}
+
+\begin{table}[H]
+\centering
+\caption{LSTM improvements over XGBoost baselines.}
+\label{tab:lstm_vs_xgb}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+\textbf{Model} & \textbf{Target} & \textbf{XGBoost $R^2$} & \textbf{LSTM $R^2$} & \textbf{Note} \\
+\midrule
+Dynamics & Velocity & 0.9989 & 0.9994 & Captures momentum trends \\
+Dynamics & Acceleration & 0.9629 & 0.9774 & +1.5\,pp from temporal context \\
+Range & SoC [\%] & 0.9936 & 0.9993 & +0.6\,pp; eliminates oscillation \\
+Range & $E_{\text{norm}}$ & 0.9956 & --- & Replaced by \texttt{remaining\_km} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\newpage
+% ---
+% SECTION 7 --- CLOSED-LOOP VALIDATION & DRIFT
+% ---
+
+\section{Closed-Loop Validation \& Drift Analysis}
+
+\subsection{Feedback-Loop Validation}
+
+All four models were connected in their production feedback-loop configuration and run for 300+ timesteps on held-out test data. The validation script (\texttt{validate\_digital\_twin.py}) checks per-model accuracy, drift stability, and SoC monotonicity.
+
+\begin{table}[H]
+\centering
+\caption{Closed-loop validation results (all models in feedback configuration).}
+\label{tab:closedloop}
+\begin{tabular}{@{}llcc@{}}
+\toprule
+\textbf{Model} & \textbf{Target} & \textbf{RMSE} & \textbf{Status} \\
+\midrule
+Controller & $u_d$ & \SI{3.501}{\volt} & PASS \\
+Controller & $u_q$ & \SI{2.931}{\volt} & PASS \\
+Motor & $T_{\text{pm}}$ (rotor temp) & \SI{0.636}{\degreeCelsius} & PASS \\
+Motor & Torque & \SI{5.078}{\newton\metre} & PASS \\
+Dynamics & Velocity & \SI{0.094}{\kilo\metre\per\hour} & PASS \\
+Range & SoC & \SI{0.419}{\percent} & PASS \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{val_summary_dashboard.png}
+\caption{Digital Twin validation summary. Top-left: $R^2$ scores for all model outputs (10/11 exceed the 0.95 ``excellent'' threshold). Top-right: RMSE table with pass/fail status. Bottom: SoC tracking and rotor temperature tracking over 300 timesteps in closed-loop mode.}
+\label{fig:val_summary}
+\end{figure}
+
+\subsection{Drift Analysis}
+
+Drift is assessed by dividing a test sequence into windows of 100 steps and comparing the RMSE of later windows against the first window. A drift flag is raised if the final-window RMSE exceeds the first-window RMSE by more than 50\%.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{val_drift_test.png}
+\caption{Window-based drift test across all model outputs. Most outputs return to near-baseline normalised RMSE by window~5, confirming no systematic accumulating error. Transient spikes at window~3 correspond to driving-regime transitions.}
+\label{fig:drift_test}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{drift_confirmation_all_trips.png}
+\caption{Per-trip drift confirmation (TripB30--B37). Drift is concentrated in trips starting from 0\,km/h (stationary). The LSTM dynamics model requires $\sim$100 timesteps (\SI{10}{\second}) to fill its look-back window. TripB36 (low-speed, steady driving) shows stable behaviour throughout.}
+\label{fig:drift_confirm}
+\end{figure}
+
+\textbf{Conclusion}: Observed drift is a cold-start transient inherent to sequence models, not a systematic model failure. Once the look-back window is fully populated, prediction error stabilises.
+
+% ---
+% SECTION 8 --- PHYSICAL CONSTANTS
+% ---
+
+\section{Physical Constants}
+
+\begin{table}[H]
+\centering
+\caption{Physical constants used throughout the system.}
+\label{tab:constants}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Constant} & \textbf{Value} & \textbf{Source} \\
+\midrule
+BMW~i3 kerb weight & \SI{1270}{\kilogram} & BMW specification \\
+E-scooter system mass & \SI{90}{\kilogram} & DualEMobility (\SI{15}{\kilogram} scooter + \SI{75}{\kilogram} rider) \\
+E-scooter battery capacity & \SI{446}{\watt\hour} & DualEMobility specification \\
+Scooter max speed & \SI{25}{\kilo\metre\per\hour} & EU regulation \\
+BMW~i3 max speed & \SI{150}{\kilo\metre\per\hour} & Dataset observed maximum \\
+Rotor inertia ($J$) & \SI{0.0011}{\kilogram\metre\squared} & Paderborn PMSM test bench \\
+Friction coefficient ($B$) & \SI{0.0015}{\newton\metre\second\per\radian} & Paderborn PMSM test bench \\
+Nominal bus voltage ($V_{\text{bus}}$) & \SI{48}{\volt} & Paderborn PMSM \\
+BMW~i3 sampling rate & \SI{10}{\hertz} & CAN-bus logging \\
+Paderborn sampling rate & \SI{2}{\hertz} & Test bench \\
+Velocity scale factor & 0.1667 & $25/150$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ---
+% SECTION 9 --- CONCLUSION
+% ---
+
+\section{Conclusion}
+
+This Digital Twin system demonstrates that physics-informed transfer learning can enable high-fidelity e-scooter simulation using only automotive-scale training data. Key achievements:
+
+\begin{enumerate}
+    \item \textbf{High accuracy across all models}: All primary outputs achieve $R^2 > 0.99$ on held-out test data, with the Range LSTM reaching $R^2 = 0.9993$ for SoC prediction.
+    \item \textbf{Physically consistent predictions}: Hard constraints (SoC monotonicity, velocity scaling) ensure predictions respect physical laws even in edge cases where the learned model may deviate.
+    \item \textbf{Stable closed-loop operation}: The feedback architecture passes all validation criteria with no systematic drift accumulation.
+    \item \textbf{Scalable transfer}: The mass-normalised energy framework ($E_{\text{norm}}$ in Wh/kg) provides a vehicle-size-independent representation, enabling transfer to any electric vehicle platform by updating only the mass and battery constants.
+\end{enumerate}
+
+The system is deployed as a real-time Streamlit dashboard supporting both manual control and CSV drive-cycle replay modes.
+
+
+\end{document}

@@ -1,0 +1,100 @@
+% ══════════════════════════════════════════════════════════════
+% SECTION 7 — CLOSED-LOOP VALIDATION & DRIFT
+% ══════════════════════════════════════════════════════════════
+
+\section{Closed-Loop Validation \& Drift Analysis}
+
+\subsection{Feedback-Loop Validation}
+
+All four models were connected in their production feedback-loop configuration and run for 300+ timesteps on held-out test data. The validation script (\texttt{validate\_digital\_twin.py}) checks per-model accuracy, drift stability, and SoC monotonicity.
+
+\begin{table}[H]
+\centering
+\caption{Closed-loop validation results (all models in feedback configuration).}
+\label{tab:closedloop}
+\begin{tabular}{@{}llcc@{}}
+\toprule
+\textbf{Model} & \textbf{Target} & \textbf{RMSE} & \textbf{Status} \\
+\midrule
+Controller & $u_d$ & \SI{3.501}{\volt} & PASS \\
+Controller & $u_q$ & \SI{2.931}{\volt} & PASS \\
+Motor & $T_{\text{pm}}$ (rotor temp) & \SI{0.636}{\degreeCelsius} & PASS \\
+Motor & Torque & \SI{5.078}{\newton\metre} & PASS \\
+Dynamics & Velocity & \SI{0.094}{\kilo\metre\per\hour} & PASS \\
+Range & SoC & \SI{0.419}{\percent} & PASS \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{val_summary_dashboard.png}
+\caption{Digital Twin validation summary. Top-left: $R^2$ scores for all model outputs (10/11 exceed the 0.95 ``excellent'' threshold). Top-right: RMSE table with pass/fail status. Bottom: SoC tracking and rotor temperature tracking over 300 timesteps in closed-loop mode.}
+\label{fig:val_summary}
+\end{figure}
+
+\subsection{Drift Analysis}
+
+Drift is assessed by dividing a test sequence into windows of 100 steps and comparing the RMSE of later windows against the first window. A drift flag is raised if the final-window RMSE exceeds the first-window RMSE by more than 50\%.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{val_drift_test.png}
+\caption{Window-based drift test across all model outputs. Most outputs return to near-baseline normalised RMSE by window~5, confirming no systematic accumulating error. Transient spikes at window~3 correspond to driving-regime transitions.}
+\label{fig:drift_test}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{drift_confirmation_all_trips.png}
+\caption{Per-trip drift confirmation (TripB30--B37). Drift is concentrated in trips starting from 0\,km/h (stationary). The LSTM dynamics model requires $\sim$100 timesteps (\SI{10}{\second}) to fill its look-back window. TripB36 (low-speed, steady driving) shows stable behaviour throughout.}
+\label{fig:drift_confirm}
+\end{figure}
+
+\textbf{Conclusion}: Observed drift is a cold-start transient inherent to sequence models, not a systematic model failure. Once the look-back window is fully populated, prediction error stabilises.
+
+% ══════════════════════════════════════════════════════════════
+% SECTION 8 — PHYSICAL CONSTANTS
+% ══════════════════════════════════════════════════════════════
+
+\section{Physical Constants}
+
+\begin{table}[H]
+\centering
+\caption{Physical constants used throughout the system.}
+\label{tab:constants}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Constant} & \textbf{Value} & \textbf{Source} \\
+\midrule
+BMW~i3 kerb weight & \SI{1270}{\kilogram} & BMW specification \\
+E-scooter system mass & \SI{90}{\kilogram} & DualEMobility (\SI{15}{\kilogram} scooter + \SI{75}{\kilogram} rider) \\
+E-scooter battery capacity & \SI{446}{\watt\hour} & DualEMobility specification \\
+Scooter max speed & \SI{25}{\kilo\metre\per\hour} & EU regulation \\
+BMW~i3 max speed & \SI{150}{\kilo\metre\per\hour} & Dataset observed maximum \\
+Rotor inertia ($J$) & \SI{0.0011}{\kilogram\metre\squared} & Paderborn PMSM test bench \\
+Friction coefficient ($B$) & \SI{0.0015}{\newton\metre\second\per\radian} & Paderborn PMSM test bench \\
+Nominal bus voltage ($V_{\text{bus}}$) & \SI{48}{\volt} & Paderborn PMSM \\
+BMW~i3 sampling rate & \SI{10}{\hertz} & CAN-bus logging \\
+Paderborn sampling rate & \SI{2}{\hertz} & Test bench \\
+Velocity scale factor & 0.1667 & $25/150$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ══════════════════════════════════════════════════════════════
+% SECTION 9 — CONCLUSION
+% ══════════════════════════════════════════════════════════════
+
+\section{Conclusion}
+
+This Digital Twin system demonstrates that physics-informed transfer learning can enable high-fidelity e-scooter simulation using only automotive-scale training data. Key achievements:
+
+\begin{enumerate}
+    \item \textbf{High accuracy across all models}: All primary outputs achieve $R^2 > 0.99$ on held-out test data, with the Range LSTM reaching $R^2 = 0.9993$ for SoC prediction.
+    \item \textbf{Physically consistent predictions}: Hard constraints (SoC monotonicity, velocity scaling) ensure predictions respect physical laws even in edge cases where the learned model may deviate.
+    \item \textbf{Stable closed-loop operation}: The feedback architecture passes all validation criteria with no systematic drift accumulation.
+    \item \textbf{Scalable transfer}: The mass-normalised energy framework ($E_{\text{norm}}$ in Wh/kg) provides a vehicle-size-independent representation, enabling transfer to any electric vehicle platform by updating only the mass and battery constants.
+\end{enumerate}
+
+The system is deployed as a real-time Streamlit dashboard supporting both manual control and CSV drive-cycle replay modes.

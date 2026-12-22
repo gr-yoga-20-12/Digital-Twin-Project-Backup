@@ -1,0 +1,165 @@
+% ══════════════════════════════════════════════════════════════
+% SECTION 1 — INTRODUCTION & SYSTEM OVERVIEW
+% ══════════════════════════════════════════════════════════════
+
+\section{Introduction}
+
+This report documents a physics-informed Digital Twin for the DualEMobility electric scooter. The system models the complete energy flow---from rider throttle input to remaining-range estimate---using four interconnected machine-learning models operating in a closed-loop feedback architecture at \SI{0.1}{\second} resolution.
+
+The models are trained on two real-world datasets (BMW~i3 driving cycles and Paderborn PMSM motor test bench) and transferred to the e-scooter domain through physics-based scaling, not learned domain adaptation. This approach enables high-fidelity simulation without requiring extensive scooter-specific data collection.
+
+\subsection{System Architecture}
+
+The Digital Twin consists of four cascaded models, where each model's output feeds forward into the next \emph{and} feeds back as previous-state input at the next timestep:
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+    block/.style={rectangle, draw=blue!70!black, fill=blue!5, thick, minimum width=7cm, minimum height=1.4cm, text width=6.5cm, align=center, font=\small},
+    arrow/.style={->, thick, >=stealth, blue!70!black},
+    label/.style={font=\scriptsize\sffamily, text=gray!70!black}
+]
+\node[block] (ctrl) at (0,0) {\textbf{Model 1: Motor Controller} (XGBoost)\\Throttle $\rightarrow$ $u_d,\; u_q$ (phase voltages)};
+\node[block] (motor) at (0,-2.2) {\textbf{Model 2: Motor Performance} (LSTM, seq=50)\\$u_d, u_q \rightarrow i_d, i_q$, torque, RPM, temperatures};
+\node[block] (dyn) at (0,-4.4) {\textbf{Model 3: Vehicle Dynamics} (LSTM, seq=150)\\Throttle + state $\rightarrow$ velocity, acceleration, torque};
+\node[block] (range) at (0,-6.6) {\textbf{Model 4: Range Management} (LSTM, seq=200)\\Driving state $\rightarrow$ SoC (\%), remaining range (km)};
+
+\draw[arrow] (ctrl) -- (motor);
+\draw[arrow] (motor) -- (dyn);
+\draw[arrow] (dyn) -- (range);
+
+% Feedback arrow
+\draw[arrow, red!60!black, dashed] (range.east) -- ++(1.8,0) |- node[label, pos=0.25, right]{Feedback (state at $t{-}1$)} (ctrl.east);
+\end{tikzpicture}
+\caption{Four-model closed-loop Digital Twin architecture. Solid arrows indicate forward data flow; the dashed arrow represents the autoregressive feedback path.}
+\label{fig:architecture}
+\end{figure}
+
+% ══════════════════════════════════════════════════════════════
+% SECTION 2 — DATASETS
+% ══════════════════════════════════════════════════════════════
+
+\section{Datasets}
+
+\begin{table}[H]
+\centering
+\caption{Training data sources.}
+\label{tab:datasets}
+\begin{tabular}{@{}lllll@{}}
+\toprule
+\textbf{Dataset} & \textbf{Rows} & \textbf{Sampling} & \textbf{Sessions} & \textbf{Purpose} \\
+\midrule
+BMW~i3 Real Driving & $\sim$1.8\,M & \SI{10}{\hertz} & 70 trips (A+B) & Dynamics \& Range \\
+Paderborn PMSM & $\sim$1.33\,M & \SI{2}{\hertz} & 69 profiles & Controller \& Motor \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ══════════════════════════════════════════════════════════════
+% SECTION 3 — PHYSICS AND DATA PIPELINE
+% ══════════════════════════════════════════════════════════════
+
+\section{Physics \& Data Pipeline}
+
+\subsection{BMW~i3 Feature Engineering}
+
+Raw CAN-bus signals are transformed into physics-derived features via \texttt{preprocess\_bmw\_i3.py}.
+
+\paragraph{Velocity conversion (SI):}
+\begin{equation}
+v_{\text{m/s}} = \frac{v_{\text{km/h}}}{3.6}
+\label{eq:vel_si}
+\end{equation}
+
+\paragraph{Distance per timestep:}
+\begin{equation}
+d_{\text{step}} = v_{\text{m/s}} \times \Delta t, \qquad \Delta t = \SI{0.1}{\second}
+\label{eq:dist_step}
+\end{equation}
+
+\paragraph{Road gradient (slope):}
+\begin{equation}
+s = \frac{\Delta \text{Elevation}}{d_{\text{step}}}, \qquad s \in [-0.30,\; +0.30]
+\label{eq:slope}
+\end{equation}
+
+\paragraph{Instantaneous power:}
+\begin{equation}
+P = -V_{\text{batt}} \times I_{\text{batt}} \quad [\si{\watt}]
+\label{eq:power}
+\end{equation}
+The sign convention ensures $P > 0$ during discharge.
+
+\paragraph{Energy per timestep:}
+\begin{equation}
+E_{\text{step}} = \frac{P \times \Delta t}{3600} \quad [\si{\watt\hour}]
+\label{eq:energy_step}
+\end{equation}
+
+\paragraph{Mass-normalised energy (key transfer variable):}
+\begin{equation}
+\boxed{E_{\text{norm}} = \frac{E_{\text{step}}}{m_{\text{vehicle}}} \quad \left[\si{\watt\hour\per\kilogram}\right]}
+\label{eq:energy_norm}
+\end{equation}
+
+This is the critical quantity enabling cross-platform transfer. Since the fundamental physics of converting electrical energy to kinetic energy follows:
+\begin{equation}
+E_{\text{kinetic}} = \frac{1}{2}mv^2 \implies \frac{E}{m} = \frac{1}{2}v^2
+\end{equation}
+the per-kilogram energy rate is vehicle-size-independent.
+
+\paragraph{SoC rate of change:}
+\begin{equation}
+\Delta\text{SoC}(t) = \text{SoC}(t) - \text{SoC}(t-1), \qquad \text{computed within each trip}
+\end{equation}
+
+\paragraph{Jerk (ride comfort):}
+\begin{equation}
+j = \frac{\Delta a}{\Delta t}, \qquad j \in [-20,\; +20] \;\si{\metre\per\second\cubed}
+\end{equation}
+
+\textbf{Data splitting}: By trip~ID (80/10/10\%), not by row, to prevent temporal leakage.
+
+\subsection{Paderborn PMSM Feature Engineering}
+
+Motor test bench data is enriched with controller-relevant physics via \texttt{preprocess\_paderborn.py}.
+
+\paragraph{Throttle proxy (from FOC theory):}
+\begin{equation}
+\theta_{\text{proxy}} = \frac{i_q}{\max|i_q|} \times 100 \quad [\%]
+\label{eq:throttle_proxy}
+\end{equation}
+In Field-Oriented Control, the q-axis current $i_q$ is proportional to the torque command.
+
+\paragraph{Duty cycle:}
+\begin{equation}
+\delta = \frac{\sqrt{u_d^2 + u_q^2}}{V_{\text{bus}}}
+\label{eq:duty_cycle}
+\end{equation}
+
+\paragraph{Angular velocity:}
+\begin{equation}
+\omega = \frac{\text{RPM} \times 2\pi}{60} \quad [\si{\radian\per\second}]
+\label{eq:omega}
+\end{equation}
+
+\paragraph{Load torque (Newton's second law on motor shaft):}
+\begin{equation}
+\boxed{T_{\text{load}} = T_{\text{em}} - J\frac{d\omega}{dt} - B\omega}
+\label{eq:load_torque}
+\end{equation}
+where $J = \SI{0.0011}{\kilogram\metre\squared}$ (rotor inertia) and $B = \SI{0.0015}{\newton\metre\second\per\radian}$ (friction coefficient).
+
+\paragraph{Electrical power (d-q frame):}
+\begin{equation}
+P_{\text{elec}} = u_d \cdot i_d + u_q \cdot i_q \quad [\si{\watt}]
+\label{eq:power_elec}
+\end{equation}
+
+\paragraph{Electromechanical efficiency:}
+\begin{equation}
+\eta = \frac{T \cdot \omega}{P_{\text{elec}}}
+\label{eq:efficiency}
+\end{equation}
+
+\textbf{Physical constants}: $V_{\text{bus}} = \SI{48}{\volt}$. \textbf{Data splitting}: By \texttt{profile\_id} session (70/15/15\%).

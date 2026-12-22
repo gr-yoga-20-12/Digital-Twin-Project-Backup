@@ -1,0 +1,132 @@
+% ══════════════════════════════════════════════════════════════
+% SECTION 4 — MODEL ARCHITECTURE
+% ══════════════════════════════════════════════════════════════
+
+\section{Model Architecture}
+
+\subsection{Model 1 --- Motor Controller (XGBoost)}
+
+A stateless mapping from throttle command and motor feedback to phase voltages.
+
+\begin{table}[H]
+\centering
+\caption{Motor Controller model specification.}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Architecture & XGBoost \texttt{MultiOutputRegressor} (500 trees, depth 6) \\
+\midrule
+\textbf{Inputs} (8) & \texttt{throttle\_proxy}, $i_{d}^{t-1}$, $i_{q}^{t-1}$, $\omega^{t-1}$, $T_{\text{pm}}^{t-1}$, $T_{\text{sw}}^{t-1}$, $T_{\text{amb}}$, $\delta^{t-1}$ \\
+\textbf{Outputs} (2) & $u_d$, $u_q$ (d/q-axis phase voltages) \\
+Data & Paderborn PMSM ($\sim$900\,K samples) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Model 2 --- Motor Performance (LSTM)}
+
+Captures temporal motor dynamics---current, torque, speed, and thermal state.
+
+\begin{table}[H]
+\centering
+\caption{Motor Performance model specification.}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Architecture & LSTM(128) $\to$ Dropout $\to$ LSTM(64) $\to$ Dropout $\to$ BatchNorm $\to$ Dense(32) $\to$ Dense(6) \\
+\midrule
+Sequence & 50 timesteps = \SI{25}{\second} @ \SI{2}{\hertz} \\
+\textbf{Inputs} (12/step) & $u_d$, $u_q$, $i_{d}^{t-1}$, $i_{q}^{t-1}$, $\omega^{t-1}$, $\omega_{\text{rad}}$, $T_{\text{pm}}^{t-1}$, $T_{\text{sw}}^{t-1}$, $T_{\text{st}}^{t-1}$, $T_{\text{sy}}^{t-1}$, $T_{\text{amb}}$, $T_{\text{load}}$ \\
+\textbf{Outputs} (6) & $i_d$, $i_q$, torque, motor speed, $T_{\text{pm}}$ (rotor), $T_{\text{sw}}$ (stator) \\
+Data & Paderborn PMSM \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+LSTM is used because motor dynamics are autoregressive---temperature at time $t$ depends on the full thermal history, not just $t{-}1$.
+
+\subsection{Model 3 --- Vehicle Dynamics (LSTM)}
+
+Predicts vehicle speed, acceleration, and torque from \SI{15}{\second} of driving history.
+
+\begin{table}[H]
+\centering
+\caption{Vehicle Dynamics model specification.}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Architecture & LSTM(128) $\to$ Dropout $\to$ LSTM(64) $\to$ Dropout $\to$ Dense(32) $\to$ Dense(3) \\
+\midrule
+Sequence & 150 timesteps = \SI{15}{\second} @ \SI{10}{\hertz}, stride=3 \\
+\textbf{Inputs} (6/step) & Throttle [\%], Velocity [km/h], Acceleration [\si{\metre\per\second\squared}], Motor Torque [Nm], slope, Regen Braking \\
+\textbf{Outputs} (3) & Velocity [km/h], Acceleration [\si{\metre\per\second\squared}], Motor Torque [Nm] \\
+Data & BMW~i3 Real Driving Cycles \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Model 4 --- Range Management (LSTM)}
+
+Predicts battery SoC and remaining range from \SI{20}{\second} of drain history.
+
+\begin{table}[H]
+\centering
+\caption{Range Management model specification.}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Architecture & LSTM(128) $\to$ Dropout $\to$ LSTM(64) $\to$ Dropout $\to$ Dense(32) $\to$ Dense(2) \\
+\midrule
+Sequence & 200 timesteps = \SI{20}{\second} @ \SI{10}{\hertz}, stride=3 \\
+\textbf{Inputs} (6/step) & SoC [\%], $E_{\text{norm}}$ [Wh/kg], Velocity [km/h], Throttle [\%], slope, $T_{\text{batt}}$ [\si{\degreeCelsius}] \\
+\textbf{Outputs} (2) & SoC [\%], Remaining range [km] \\
+Data & BMW~i3 Real Driving Cycles \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{SoC Monotonicity Constraint} (post-prediction enforcement):
+\begin{equation}
+\text{SoC}(t) = \begin{cases}
+\min\!\big(\hat{\text{SoC}}(t),\; \text{SoC}(t{-}1)\big) & \text{if no regenerative braking} \\
+\min\!\big(\hat{\text{SoC}}(t),\; \text{SoC}(t{-}1) + 0.5\big) & \text{if regenerative braking active}
+\end{cases}
+\label{eq:soc_mono}
+\end{equation}
+
+\paragraph{Remaining Range Ground Truth Derivation} (per trip):
+\begin{align}
+E_{\text{trip}} &= \sum_{t} |E_{\text{norm}}(t)| \times m_{\text{BMW}} \times \Delta t \quad [\si{\watt\hour}] \label{eq:trip_energy}\\
+d_{\text{trip}} &= \sum_{t} \frac{v(t)}{3.6} \times \frac{\Delta t}{1000} \quad [\si{\kilo\metre}] \label{eq:trip_dist}\\
+\eta_{\text{trip}} &= \frac{E_{\text{trip}}}{d_{\text{trip}}} \quad [\si{\watt\hour\per\kilo\metre}] \label{eq:trip_eff}\\
+\eta_{\text{scooter}} &= \eta_{\text{trip}} \times \frac{m_{\text{scooter}}}{m_{\text{BMW}}} \label{eq:scooter_eff}\\
+\text{remaining\_km}(t) &= \frac{\text{SoC}(t)/100 \times \SI{446}{\watt\hour}}{\eta_{\text{scooter}}} \label{eq:remaining_km}
+\end{align}
+
+Trip-level efficiency is used (not rolling) because rolling efficiency is noisy at trip start due to the small distance denominator.
+
+% ══════════════════════════════════════════════════════════════
+% SECTION 5 — TRANSFER LEARNING
+% ══════════════════════════════════════════════════════════════
+
+\section{Transfer Learning: BMW~i3 $\to$ E-Scooter}
+
+The models are trained on BMW~i3 data but deployed for a DualEMobility e-scooter. Transfer is physics-based:
+
+\begin{table}[H]
+\centering
+\caption{Physics-based transfer scaling parameters.}
+\label{tab:transfer}
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Parameter} & \textbf{BMW~i3} & \textbf{E-Scooter} & \textbf{Scaling Method} \\
+\midrule
+Mass & \SI{1270}{\kilogram} & \SI{90}{\kilogram} & $E_{\text{norm}}$ [Wh/kg] removes size dependency \\
+Max Speed & \SI{150}{\kilo\metre\per\hour} & \SI{25}{\kilo\metre\per\hour} & Linear velocity scaling (Eq.~\ref{eq:vel_scale}) \\
+Battery & --- & \SI{446}{\watt\hour} & $E_{\text{scooter}} = E_{\text{norm}} \times \SI{90}{\kilogram}$ \\
+Torque & BMW scale & Scooter scale & $\tau_{\text{scooter}} = \tau_{\text{BMW}} \times (90/1270)$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Velocity scaling:}
+\begin{equation}
+v_{\text{scooter}} = v_{\text{BMW}} \times \underbrace{\frac{v_{\max,\text{scooter}}}{v_{\max,\text{BMW}}}}_{\text{VELOCITY\_SCALE}} = v_{\text{BMW}} \times \frac{25}{150} \approx 0.1667 \times v_{\text{BMW}}
+\label{eq:vel_scale}
+\end{equation}
